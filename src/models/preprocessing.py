@@ -81,9 +81,11 @@ def compute_transaction_risk_score(
         indicators.append("First-time receiver / new payee")
         rule_points += 0.16
 
-    high_vel = int(rules_cfg.get("high_velocity_5min", 4))
-    if txns_5m >= max(2, high_vel - 1) or txns_1h >= 5:
+    if txns_5m >= 3:
         indicators.append(f"Multiple rapid transactions in short window ({txns_5m} in 5 min)")
+        rule_points += 0.24
+    elif txns_1h >= 5:
+        indicators.append(f"High hourly transaction frequency ({txns_1h} in 1 h)")
         rule_points += 0.24
 
     if is_unusual_hour == 1:

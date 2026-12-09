@@ -6,6 +6,7 @@ import {
   RiskRing,
   SectionError,
   SkeletonBlock,
+  formatFraudProb,
   formatFullInr,
   formatPct,
 } from "./UiPrimitives";
@@ -332,7 +333,7 @@ export default function FraudAnalyzer({
                   <div className="card-raised" style={{ padding: 12 }}>
                     <div className="caption">Calibrated Fraud Probability</div>
                     <div className="mono tabular" style={{ fontSize: 22, fontWeight: 700, marginTop: 2 }}>
-                      {formatPct(Number(result.fraud_probability) * 100)}
+                      {formatFraudProb(result.fraud_probability)}
                     </div>
                   </div>
                 </div>
@@ -447,7 +448,7 @@ export default function FraudAnalyzer({
                         <span className="badge badge-sky">{alert.transaction_type}</span>
                       </td>
                       <td className="mono tabular">
-                        {formatPct(Number(alert.fraud_probability) * 100)}
+                        {formatFraudProb(alert.fraud_probability)}
                       </td>
                       <td>
                         <div

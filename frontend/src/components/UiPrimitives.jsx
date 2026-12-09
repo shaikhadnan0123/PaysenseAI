@@ -17,6 +17,11 @@ export function formatPct(val) {
   return `${num.toFixed(1)}%`;
 }
 
+export function formatFraudProb(prob) {
+  const pct = Math.min(99.9, Math.max(0, Number(prob ?? 0) * 100));
+  return `${pct.toFixed(1)}%`;
+}
+
 export function formatFullInr(val) {
   const num = Number(val ?? 0);
   return `₹${num.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -130,8 +135,8 @@ export function RiskRing({
   let color = "var(--mint)";
   if (invertSemantic) {
     // Higher is better (e.g., Data Quality Score)
-    if (clamped < 60) color = "var(--rose)";
-    else if (clamped < 85) color = "var(--amber)";
+    if (clamped < 70) color = "var(--rose)";
+    else if (clamped < 90) color = "var(--amber)";
   } else {
     if (level === "HIGH" || clamped >= 70) color = "var(--rose)";
     else if (level === "MEDIUM" || clamped >= 36) color = "var(--amber)";

@@ -31,6 +31,7 @@ OPTIONAL_STANDARD_COLUMNS = [
 VALID_STATUSES = {"SUCCESS", "FAILED", "PENDING", "REVERSED"}
 VALID_TXN_TYPES = {"P2P", "P2M"}
 VALID_DEVICES = {"Android", "iOS", "Web"}
+MAX_TRANSACTION_AMOUNT_INR = 500000
 
 FORBIDDEN_PII_COLUMNS = {
     "upi_pin",
@@ -135,7 +136,13 @@ def validate_and_clean_transactions(
     numeric_amt = pd.to_numeric(work["amount"], errors="coerce")
 
     invalid_ts_mask = parsed_ts.isna()
-    invalid_amt_mask = numeric_amt.isna() | (numeric_amt <= 0) | (~np.isfinite(numeric_amt.fillna(-1)))
+    over_cap_mask = numeric_amt > MAX_TRANSACTION_AMOUNT_INR
+    invalid_amt_mask = (
+        numeric_amt.isna()
+        | (numeric_amt <= 0)
+        | over_cap_mask
+        | (~np.isfinite(numeric_amt.fillna(-1)))
+    )
     invalid_status_mask = ~work["payment_status"].isin(VALID_STATUSES)
     invalid_type_mask = ~work["transaction_type"].isin(VALID_TXN_TYPES)
     missing_id_mask = (
@@ -192,13 +199,29 @@ def validate_and_clean_transactions(
     cleaned = cleaned.sort_values("transaction_timestamp").reset_index(drop=True)
 
     warnings: list[str] = []
+    over_cap_count = int(over_cap_mask.fillna(False).sum())
     if dup_count > 0:
-        warnings.append(f"Removed {dup_count} duplicate transaction_id rows during deduplication.")
+        warnings.append(f"Removed {dup_count} duplicate transaction_id row(s) during deduplication.")
     if invalid_rows > 0:
-        warnings.append(f"Filtered {invalid_rows} malformed rows (invalid timestamp, amount, type, or status).")
+        if over_cap_count > 0:
+            warnings.append(
+                f"Filtered {invalid_rows} invalid row(s) (including {over_cap_count} exceeding ₹{MAX_TRANSACTION_AMOUNT_INR:,} limit, or bad timestamp/amount/type/status)."
+            )
+        else:
+            warnings.append(f"Filtered {invalid_rows} malformed row(s) (invalid timestamp, amount, type, or status).")
     if not cleaned.empty and (cleaned["amount"] > 100000).any():
         high_cnt = int((cleaned["amount"] > 100000).sum())
         warnings.append(f"{high_cnt} transactions exceed standard ₹1,00,000 UPI limit (retained for review).")
+
+    # Dedupe warnings while preserving insertion order
+    seen_warnings: set[str] = set()
+    deduped_warnings: list[str] = []
+    for w in warnings:
+        norm = w.strip().lower()
+        if norm not in seen_warnings:
+            seen_warnings.add(norm)
+            deduped_warnings.append(w)
+    warnings = deduped_warnings
 
     bad_ratio = (invalid_rows + dup_count) / max(total_rows, 1)
     quality_score = round(max(0.0, 100.0 * (1.0 - bad_ratio) - (25.0 if pii_violations else 0.0)), 2)

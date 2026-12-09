@@ -8,6 +8,7 @@ from src.config import load_config
 from src.models.fraud_model import score_single_transaction, train_fraud_models
 from src.models.mlflow_utils import get_registered_models_summary, list_experiment_runs
 from src.models.prediction_model import predict_future_payments, train_forecast_models
+from src.models.preprocessing import compute_transaction_risk_score
 from src.monitoring.model_monitor import compute_psi
 
 
@@ -94,3 +95,37 @@ def test_psi_drift_detection():
 
     assert compute_psi(ref, same) < 0.10
     assert compute_psi(ref, shifted) > 0.25
+
+
+def test_velocity_indicator_requires_at_least_3_in_5min():
+    for low_cnt in (0, 1):
+        res_low = compute_transaction_risk_score(
+            fraud_probability=0.5,
+            features_row={
+                "amount": 5000,
+                "amount_diff_ratio": 1.2,
+                "txns_last_5min": low_cnt,
+                "txns_last_1h": 7,  # even with elevated hourly count, 5-min rapid msg must not fire
+                "transaction_type": "P2P",
+            },
+        )
+        assert not any(
+            "Multiple rapid transactions in short window" in ind
+            for ind in res_low["risk_indicators"]
+        )
+
+    for high_cnt in (3, 8):
+        res_high = compute_transaction_risk_score(
+            fraud_probability=0.5,
+            features_row={
+                "amount": 5000,
+                "amount_diff_ratio": 1.2,
+                "txns_last_5min": high_cnt,
+                "txns_last_1h": high_cnt,
+                "transaction_type": "P2P",
+            },
+        )
+        assert (
+            f"Multiple rapid transactions in short window ({high_cnt} in 5 min)"
+            in res_high["risk_indicators"]
+        )

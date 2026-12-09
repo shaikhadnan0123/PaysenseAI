@@ -17,6 +17,13 @@ function formatBytes(bytes) {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function getQualityBadge(score) {
+  const num = Number(score ?? 0);
+  if (num >= 90) return { cls: "badge-mint", label: "Passed" };
+  if (num >= 70) return { cls: "badge-amber", label: "Review" };
+  return { cls: "badge-rose", label: "Poor quality" };
+}
+
 export default function CsvUploader({ onUploadSuccess, addToast }) {
   const inputRef = useRef(null);
   const [file, setFile] = useState(null);
@@ -96,20 +103,6 @@ export default function CsvUploader({ onUploadSuccess, addToast }) {
         severity: "rose",
         label: "Missing columns",
         detail: qr.missing_required_columns.join(", "),
-      });
-    }
-    if (qr.invalid_rows > 0) {
-      issues.push({
-        severity: "amber",
-        label: "Invalid rows filtered",
-        detail: `${qr.invalid_rows} row(s) had invalid amounts, timestamps, statuses, or types.`,
-      });
-    }
-    if (qr.duplicate_transaction_ids > 0) {
-      issues.push({
-        severity: "amber",
-        label: "Duplicates removed",
-        detail: `${qr.duplicate_transaction_ids} duplicate transaction_id row(s) detected.`,
       });
     }
     (qr.warnings || []).forEach((w) => {
@@ -223,9 +216,10 @@ export default function CsvUploader({ onUploadSuccess, addToast }) {
           <div className="card">
             <div className="card-header">
               <h3 className="section-title">Data Quality Scorecard</h3>
-              <span className={`badge ${qr.passed ? "badge-mint" : "badge-rose"}`}>
-                {qr.passed ? "Passed" : "Failed"}
-              </span>
+              {(() => {
+                const qb = getQualityBadge(qr.quality_score);
+                return <span className={`badge ${qb.cls}`}>{qb.label}</span>;
+              })()}
             </div>
 
             <div style={{ display: "flex", alignItems: "center", gap: 20, flexWrap: "wrap" }}>
