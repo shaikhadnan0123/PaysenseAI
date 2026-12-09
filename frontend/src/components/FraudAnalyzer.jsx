@@ -1,7 +1,14 @@
 import { useState } from "react";
-import { ShieldAlert, ShieldCheck } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ShieldAlert, ShieldCheck, Sparkles } from "lucide-react";
 import { api, formatInr } from "../api/client";
-import PlotlyChart from "./PlotlyChart";
+import {
+  EmptyState,
+  RiskRing,
+  SectionError,
+  SkeletonBlock,
+  formatFullInr,
+  formatPct,
+} from "./UiPrimitives";
 
 const CATEGORIES = [
   "Peer Transfer",
@@ -12,29 +19,64 @@ const CATEGORIES = [
   "Electronics",
   "E-Commerce",
   "Healthcare",
+  "Entertainment",
+  "Education",
 ];
 
-export default function FraudAnalyzer({ alerts, onRefresh }) {
-  const [form, setForm] = useState({
-    amount: 25000,
-    transaction_type: "P2P",
-    device_type: "Android",
-    merchant_category: "Peer Transfer",
-    is_new_device: 1,
-    is_new_receiver: 1,
-    transactions_last_5min: 5,
-    hour_of_day: 2,
-    sender_avg_amount: 1400,
-  });
+const DEFAULT_FORM = {
+  amount: 1250,
+  transaction_type: "P2M",
+  device_type: "Android",
+  merchant_category: "Groceries",
+  is_new_device: 0,
+  is_new_receiver: 0,
+  transactions_last_5min: 1,
+  hour_of_day: 14,
+  sender_avg_amount: 1400,
+};
+
+const HIGH_RISK_EXAMPLE = {
+  amount: 28500,
+  transaction_type: "P2P",
+  device_type: "Web",
+  merchant_category: "Peer Transfer",
+  is_new_device: 1,
+  is_new_receiver: 1,
+  transactions_last_5min: 6,
+  hour_of_day: 2,
+  sender_avg_amount: 1100,
+};
+
+function getRiskBadgeClass(level) {
+  if (level === "HIGH") return "badge-rose";
+  if (level === "MEDIUM") return "badge-amber";
+  return "badge-mint";
+}
+
+function getReviewBadgeClass(status) {
+  if (status === "CONFIRMED_FRAUD") return "badge-rose";
+  if (status === "FALSE_POSITIVE") return "badge-mint";
+  return "badge-amber";
+}
+
+export default function FraudAnalyzer({
+  alertsState,
+  riskFilter,
+  onFilterChange,
+  onRefreshAlerts,
+  onOptimisticReview,
+  addToast,
+}) {
+  const [form, setForm] = useState(DEFAULT_FORM);
   const [result, setResult] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [filterLevel, setFilterLevel] = useState("");
+  const [scoring, setScoring] = useState(false);
+  const [scoreError, setScoreError] = useState("");
+  const [pendingAlertId, setPendingAlertId] = useState(null);
 
   async function handlePredict(e) {
     e.preventDefault();
-    setLoading(true);
-    setError("");
+    setScoring(true);
+    setScoreError("");
     try {
       const payload = {
         ...form,
@@ -47,42 +89,85 @@ export default function FraudAnalyzer({ alerts, onRefresh }) {
       };
       const res = await api.predictFraud(payload);
       setResult(res);
-      if (onRefresh) onRefresh();
+      addToast(`Risk score (model estimate): ${res.risk_score}/100 (${res.risk_level})`, "mint");
+      if (res.risk_level !== "LOW") {
+        onRefreshAlerts();
+      }
     } catch (err) {
-      setError(err.message);
+      setScoreError(err.message);
+      addToast(`Scoring failed: ${err.message}`, "rose");
     } finally {
-      setLoading(false);
+      setScoring(false);
     }
   }
 
-  async function handleReview(id, status) {
+  async function handleReview(alertId, status) {
+    setPendingAlertId(alertId);
+    const revert = onOptimisticReview(alertId, status);
     try {
-      await api.updateAlertReview(id, status);
-      if (onRefresh) onRefresh();
+      await api.updateAlertReview(alertId, status);
+      addToast(
+        status === "CONFIRMED_FRAUD"
+          ? "Alert marked as fraud-labelled."
+          : "Alert marked as false positive.",
+        "mint"
+      );
     } catch (err) {
-      setError(err.message);
+      revert();
+      addToast(`Review update failed: ${err.message}`, "rose");
+    } finally {
+      setPendingAlertId(null);
     }
   }
 
-  const filteredAlerts = (alerts || []).filter(
-    (a) => !filterLevel || a.risk_level === filterLevel
-  );
+  const alerts = alertsState.data || [];
 
   return (
-    <div>
-      {error && <div className="error-box">{error}</div>}
-
-      <div className="grid-2">
+    <div className="tab-panel">
+      {/* Scoring Form + Risk Ring Output */}
+      <div className="grid-asymmetric">
         <div className="card">
-          <h3 className="section-title">Real-Time Transaction Risk Scorer (Models A & C)</h3>
+          <div className="card-header">
+            <div>
+              <h3 className="section-title">Score a Transaction</h3>
+              <div style={{ fontSize: 12.5, color: "var(--text-2)" }}>
+                Evaluate a synthetic or candidate UPI transaction payload with calibrated scoring
+              </div>
+            </div>
+            <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary"
+                onClick={() => setForm(HIGH_RISK_EXAMPLE)}
+              >
+                <AlertTriangle size={13} color="#FFB224" /> Load high-risk example
+              </button>
+              <button
+                type="button"
+                className="btn btn-sm btn-ghost"
+                onClick={() => setForm(DEFAULT_FORM)}
+              >
+                Reset
+              </button>
+            </div>
+          </div>
+
+          {scoreError && (
+            <div style={{ marginBottom: 14 }}>
+              <SectionError title="Scoring error" message={scoreError} />
+            </div>
+          )}
+
           <form onSubmit={handlePredict}>
             <div className="form-grid">
               <label className="field">
                 Amount (INR)
                 <input
+                  className="input mono"
                   type="number"
                   min="1"
                   max="500000"
+                  required
                   value={form.amount}
                   onChange={(e) => setForm({ ...form, amount: e.target.value })}
                 />
@@ -91,8 +176,10 @@ export default function FraudAnalyzer({ alerts, onRefresh }) {
               <label className="field">
                 Sender Avg Amount (INR)
                 <input
+                  className="input mono"
                   type="number"
                   min="1"
+                  required
                   value={form.sender_avg_amount}
                   onChange={(e) => setForm({ ...form, sender_avg_amount: e.target.value })}
                 />
@@ -101,17 +188,19 @@ export default function FraudAnalyzer({ alerts, onRefresh }) {
               <label className="field">
                 Transaction Type
                 <select
+                  className="select"
                   value={form.transaction_type}
                   onChange={(e) => setForm({ ...form, transaction_type: e.target.value })}
                 >
-                  <option value="P2P">P2P</option>
-                  <option value="P2M">P2M</option>
+                  <option value="P2P">P2P (Peer)</option>
+                  <option value="P2M">P2M (Merchant)</option>
                 </select>
               </label>
 
               <label className="field">
                 Device Type
                 <select
+                  className="select"
                   value={form.device_type}
                   onChange={(e) => setForm({ ...form, device_type: e.target.value })}
                 >
@@ -124,6 +213,7 @@ export default function FraudAnalyzer({ alerts, onRefresh }) {
               <label className="field">
                 Merchant Category
                 <select
+                  className="select"
                   value={form.merchant_category}
                   onChange={(e) => setForm({ ...form, merchant_category: e.target.value })}
                 >
@@ -138,39 +228,19 @@ export default function FraudAnalyzer({ alerts, onRefresh }) {
               <label className="field">
                 Txns in Last 5 Min
                 <input
+                  className="input mono"
                   type="number"
                   min="0"
-                  max="100"
+                  max="500"
                   value={form.transactions_last_5min}
                   onChange={(e) => setForm({ ...form, transactions_last_5min: e.target.value })}
                 />
               </label>
 
               <label className="field">
-                New Device
-                <select
-                  value={form.is_new_device}
-                  onChange={(e) => setForm({ ...form, is_new_device: e.target.value })}
-                >
-                  <option value={0}>No (Known)</option>
-                  <option value={1}>Yes (New Device)</option>
-                </select>
-              </label>
-
-              <label className="field">
-                New Receiver
-                <select
-                  value={form.is_new_receiver}
-                  onChange={(e) => setForm({ ...form, is_new_receiver: e.target.value })}
-                >
-                  <option value={0}>No (Known Payee)</option>
-                  <option value={1}>Yes (New Payee)</option>
-                </select>
-              </label>
-
-              <label className="field">
                 Hour of Day (0–23)
                 <input
+                  className="input mono"
                   type="number"
                   min="0"
                   max="23"
@@ -178,174 +248,252 @@ export default function FraudAnalyzer({ alerts, onRefresh }) {
                   onChange={(e) => setForm({ ...form, hour_of_day: e.target.value })}
                 />
               </label>
+
+              <label className="field">
+                New Device
+                <select
+                  className="select"
+                  value={form.is_new_device}
+                  onChange={(e) => setForm({ ...form, is_new_device: e.target.value })}
+                >
+                  <option value={0}>0 · Known Device</option>
+                  <option value={1}>1 · New Device</option>
+                </select>
+              </label>
+
+              <label className="field">
+                New Receiver
+                <select
+                  className="select"
+                  value={form.is_new_receiver}
+                  onChange={(e) => setForm({ ...form, is_new_receiver: e.target.value })}
+                >
+                  <option value={0}>0 · Known Payee</option>
+                  <option value={1}>1 · New Payee</option>
+                </select>
+              </label>
             </div>
 
-            <div style={{ marginTop: 14, display: "flex", gap: 10 }}>
-              <button type="submit" className="btn btn-primary" disabled={loading}>
-                <ShieldAlert size={16} />
-                {loading ? "Scoring..." : "Evaluate Risk Score"}
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() =>
-                  setForm({
-                    amount: 450,
-                    transaction_type: "P2M",
-                    device_type: "Android",
-                    merchant_category: "Groceries",
-                    is_new_device: 0,
-                    is_new_receiver: 0,
-                    transactions_last_5min: 0,
-                    hour_of_day: 14,
-                    sender_avg_amount: 600,
-                  })
-                }
-              >
-                Load Normal Preset
+            <div style={{ marginTop: 16 }}>
+              <button type="submit" className="btn btn-primary" disabled={scoring}>
+                <ShieldAlert size={15} />
+                {scoring ? "Computing risk estimate..." : "Compute Risk Score"}
               </button>
             </div>
           </form>
         </div>
 
+        {/* Result Panel */}
         <div className="card">
-          <h3 className="section-title">Risk Scoring Output</h3>
-          {!result ? (
-            <div style={{ color: "var(--muted)", paddingTop: 24 }}>
-              Submit a transaction on the left to inspect its calibrated fraud probability, 0–100
-              risk gauge, and explainable risk indicators.
-            </div>
-          ) : (
+          <div className="card-header">
             <div>
-              <PlotlyChart
-                style={{ width: "100%", height: 210 }}
-                data={[
-                  {
-                    type: "indicator",
-                    mode: "gauge+number",
-                    value: result.risk_score,
-                    title: { text: `Risk Score (${result.risk_level})` },
-                    gauge: {
-                      axis: { range: [0, 100] },
-                      bar: {
-                        color:
-                          result.risk_level === "HIGH"
-                            ? "#f43f5e"
-                            : result.risk_level === "MEDIUM"
-                            ? "#f59e0b"
-                            : "#10b981",
-                      },
-                      steps: [
-                        { range: [0, 35], color: "rgba(16,185,129,0.18)" },
-                        { range: [35, 70], color: "rgba(245,158,11,0.18)" },
-                        { range: [70, 100], color: "rgba(244,63,94,0.18)" },
-                      ],
-                    },
-                  },
-                ]}
-                layout={{ margin: { t: 40, r: 24, b: 10, l: 24 } }}
-              />
+              <h3 className="section-title">Risk Score (Model Estimate)</h3>
+              <div style={{ fontSize: 12.5, color: "var(--text-2)" }}>
+                Blended calibrated probability and rule-based behavioral indicators
+              </div>
+            </div>
+            {result?.model_name && (
+              <span className="badge badge-violet mono">
+                <Sparkles size={12} /> {result.model_name}
+              </span>
+            )}
+          </div>
 
-              <div style={{ display: "flex", flexWrap: "wrap", gap: 10, marginBottom: 10 }}>
-                <span className={`badge badge-${result.risk_level.toLowerCase()}`}>
-                  {result.risk_level} · {result.recommendation}
-                </span>
-                <span className="pill">
-                  Calibrated Fraud Prob: {(result.fraud_probability * 100).toFixed(1)}%
-                </span>
-                <span className="pill">Model: {result.model_name}</span>
+          {!result ? (
+            <EmptyState
+              icon={ShieldAlert}
+              title="Ready to score"
+              description="Submit a transaction or load the high-risk example to inspect its 0–100 risk score and indicators."
+            />
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+              <div
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 20,
+                  flexWrap: "wrap",
+                }}
+              >
+                <RiskRing
+                  score={result.risk_score}
+                  level={result.risk_level}
+                  label="Risk Estimate"
+                />
+
+                <div style={{ display: "flex", flexDirection: "column", gap: 8, flex: 1, minWidth: 190 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                    <span className={`badge ${getRiskBadgeClass(result.risk_level)}`}>
+                      {result.risk_level} RISK
+                    </span>
+                    <span className="badge badge-muted mono">{result.recommendation}</span>
+                  </div>
+
+                  <div className="card-raised" style={{ padding: 12 }}>
+                    <div className="caption">Calibrated Fraud Probability</div>
+                    <div className="mono tabular" style={{ fontSize: 22, fontWeight: 700, marginTop: 2 }}>
+                      {formatPct(Number(result.fraud_probability) * 100)}
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              <div style={{ fontSize: "0.86rem", marginBottom: 8 }}>
-                <strong>Risk Indicators:</strong>
-                <ul style={{ margin: "6px 0 0", paddingLeft: 18 }}>
-                  {result.risk_indicators.map((ind, idx) => (
-                    <li key={idx}>{ind}</li>
+              <div>
+                <div className="caption" style={{ marginBottom: 8 }}>
+                  Triggered Risk Indicators
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {(result.risk_indicators || []).map((ind, idx) => (
+                    <span key={idx} className="chip" style={{ fontSize: 12 }}>
+                      {ind}
+                    </span>
                   ))}
-                </ul>
+                </div>
               </div>
-              <div style={{ fontSize: "0.78rem", color: "var(--muted)" }}>{result.advisory_note}</div>
+
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 10,
+                  background: "var(--surface-2)",
+                  border: "1px solid var(--border)",
+                  fontSize: 12,
+                  color: "var(--text-2)",
+                }}
+              >
+                {result.advisory_note}
+              </div>
             </div>
           )}
         </div>
       </div>
 
+      {/* Fraud Alerts Queue */}
       <div className="card">
-        <div className="section-title">
-          <span>Flagged Transactions Review Queue</span>
-          <div style={{ display: "flex", gap: 8 }}>
-            {["", "HIGH", "MEDIUM"].map((lvl) => (
+        <div className="card-header">
+          <div>
+            <h3 className="section-title">Flagged Transaction Queue (Model Estimate)</h3>
+            <div style={{ fontSize: 12.5, color: "var(--text-2)" }}>
+              Triage flagged records as fraud-labelled or false positive for audit history
+            </div>
+          </div>
+
+          <div className="segmented" role="tablist" aria-label="Filter alerts by risk level">
+            {[
+              { value: "", label: "All" },
+              { value: "HIGH", label: "High" },
+              { value: "MEDIUM", label: "Medium" },
+              { value: "LOW", label: "Low" },
+            ].map((opt) => (
               <button
-                key={lvl || "ALL"}
-                className={`btn btn-sm ${filterLevel === lvl ? "btn-primary" : "btn-secondary"}`}
-                onClick={() => setFilterLevel(lvl)}
+                key={opt.label}
+                type="button"
+                role="tab"
+                aria-selected={riskFilter === opt.value}
+                className={`segmented-btn ${riskFilter === opt.value ? "active" : ""}`}
+                onClick={() => onFilterChange(opt.value)}
               >
-                {lvl || "All"}
+                {opt.label}
               </button>
             ))}
           </div>
         </div>
 
-        <div className="table-scroll">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>Txn ID</th>
-                <th>Type</th>
-                <th>Amount</th>
-                <th>Prob</th>
-                <th>Risk Score</th>
-                <th>Indicators</th>
-                <th>Status</th>
-                <th>Analyst Action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filteredAlerts.map((a) => (
-                <tr key={a.id}>
-                  <td>
-                    <code>{a.transaction_id}</code>
-                  </td>
-                  <td>{a.transaction_type}</td>
-                  <td>{formatInr(a.amount)}</td>
-                  <td>{(a.fraud_probability * 100).toFixed(1)}%</td>
-                  <td>
-                    <span className={`badge badge-${a.risk_level.toLowerCase()}`}>
-                      {a.risk_score}/100 ({a.risk_level})
-                    </span>
-                  </td>
-                  <td style={{ maxWidth: 280, fontSize: "0.78rem", color: "var(--muted)" }}>
-                    {(a.risk_indicators || []).slice(0, 2).join(" · ")}
-                  </td>
-                  <td>{a.review_status}</td>
-                  <td>
-                    <div style={{ display: "flex", gap: 6 }}>
-                      <button
-                        className="btn btn-sm btn-secondary"
-                        onClick={() => handleReview(a.id, "CONFIRMED_FRAUD")}
-                      >
-                        Confirm
-                      </button>
-                      <button
-                        className="btn btn-sm btn-secondary"
-                        onClick={() => handleReview(a.id, "FALSE_POSITIVE")}
-                      >
-                        <ShieldCheck size={13} /> Clear
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-              {filteredAlerts.length === 0 && (
+        {alertsState.loading && alerts.length === 0 ? (
+          <SkeletonBlock height={240} />
+        ) : alertsState.error ? (
+          <SectionError
+            title="Unable to load flagged alerts"
+            message={alertsState.error}
+            onRetry={onRefreshAlerts}
+          />
+        ) : alerts.length === 0 ? (
+          <EmptyState
+            icon={ShieldCheck}
+            title="No alerts match this filter"
+            description="Adjust the risk level filter or score a high-risk transaction above."
+          />
+        ) : (
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead>
                 <tr>
-                  <td colSpan={8} style={{ textAlign: "center", color: "var(--muted)" }}>
-                    No flagged alerts match the current filter.
-                  </td>
+                  <th scope="col">Transaction</th>
+                  <th scope="col">Risk Estimate</th>
+                  <th scope="col">Amount</th>
+                  <th scope="col">Type</th>
+                  <th scope="col">Prob</th>
+                  <th scope="col">Indicators</th>
+                  <th scope="col">Review Status</th>
+                  <th scope="col">Actions</th>
                 </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+              </thead>
+              <tbody>
+                {alerts.map((alert) => {
+                  const indicatorsText = (alert.risk_indicators || []).join(" · ") || "—";
+                  const isBusy = pendingAlertId === alert.id;
+                  return (
+                    <tr key={alert.id}>
+                      <td className="mono">{alert.transaction_id}</td>
+                      <td>
+                        <span className={`badge ${getRiskBadgeClass(alert.risk_level)}`}>
+                          {alert.risk_score}/100 · {alert.risk_level}
+                        </span>
+                      </td>
+                      <td className="mono tabular" title={formatFullInr(alert.amount)}>
+                        {formatInr(alert.amount)}
+                      </td>
+                      <td>
+                        <span className="badge badge-sky">{alert.transaction_type}</span>
+                      </td>
+                      <td className="mono tabular">
+                        {formatPct(Number(alert.fraud_probability) * 100)}
+                      </td>
+                      <td>
+                        <div
+                          className="truncate-cell"
+                          title={indicatorsText}
+                          style={{ color: "var(--text-2)" }}
+                        >
+                          {indicatorsText}
+                        </div>
+                      </td>
+                      <td>
+                        <span className={`badge ${getReviewBadgeClass(alert.review_status)}`}>
+                          {alert.review_status === "CONFIRMED_FRAUD"
+                            ? "Fraud-labelled"
+                            : alert.review_status === "FALSE_POSITIVE"
+                            ? "False positive"
+                            : "Open review"}
+                        </span>
+                      </td>
+                      <td>
+                        <div style={{ display: "flex", gap: 6 }}>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-secondary"
+                            disabled={isBusy || alert.review_status === "CONFIRMED_FRAUD"}
+                            onClick={() => handleReview(alert.id, "CONFIRMED_FRAUD")}
+                          >
+                            Confirm fraud
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-ghost"
+                            disabled={isBusy || alert.review_status === "FALSE_POSITIVE"}
+                            onClick={() => handleReview(alert.id, "FALSE_POSITIVE")}
+                          >
+                            <CheckCircle2 size={13} /> False positive
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );
