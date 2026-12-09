@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: paysense-ai-api
+    runtime: docker
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: PAYSENSE_DATABASE_URL
+        fromDatabase:
+          name: paysense-db
+          property: connectionString
+      - key: MLFLOW_TRACKING_URI
+        value: sqlite:///./mlflow.db
+      - key: PAYSENSE_ENV
+        value: production
+
+databases:
+  - name: paysense-db
+    databaseName: paysense
+    user: paysense
+    plan: starter

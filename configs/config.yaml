@@ -1,0 +1,66 @@
+project:
+  name: "PaySense AI"
+  version: "1.0.0"
+  direction: "upi"
+
+paths:
+  synthetic_data: "data/synthetic/upi_transactions.csv"
+  processed_data: "data/processed/upi_features.parquet"
+  artifacts_dir: "artifacts"
+  fraud_model_artifact: "artifacts/fraud_bundle.joblib"
+  forecast_model_artifact: "artifacts/forecast_bundle.joblib"
+  reference_stats_artifact: "artifacts/reference_stats.json"
+
+synthetic_data:
+  n_transactions: 18000
+  n_days: 90
+  n_users: 650
+  n_merchants: 180
+  fraud_rate: 0.025
+  seed: 42
+
+mlflow:
+  tracking_uri: "sqlite:///./mlflow.db"
+  fraud_experiment: "PaySense-UPI-Fraud-Detection"
+  forecast_experiment: "PaySense-UPI-Payment-Forecasting"
+  registered_fraud_model: "paysense_upi_fraud_detector"
+  registered_volume_model: "paysense_upi_volume_forecaster"
+  registered_amount_model: "paysense_upi_amount_forecaster"
+
+fraud_model:
+  chronological_train_ratio: 0.70
+  chronological_val_ratio: 0.15
+  chronological_test_ratio: 0.15
+  random_state: 42
+  min_precision_floor: 0.50
+  isolation_forest_contamination: 0.03
+
+forecast_model:
+  test_days: 14
+  horizon_days: 7
+  lag_days: [1, 2, 3, 7, 14]
+  rolling_windows: [3, 7, 14, 30]
+
+risk_scoring:
+  model_probability_weight: 0.72
+  rule_score_weight: 0.28
+  thresholds:
+    low_max: 35
+    medium_max: 69
+    high_min: 70
+  rules:
+    high_amount_multiplier: 3.0
+    high_velocity_5min: 4
+    unusual_hours_start: 0
+    unusual_hours_end: 4
+
+monitoring:
+  psi_warning_threshold: 0.10
+  psi_alert_threshold: 0.25
+  drift_features:
+    - "amount"
+    - "txns_last_5min"
+    - "amount_last_1h"
+    - "amount_diff_ratio"
+    - "is_new_device"
+    - "is_new_receiver"

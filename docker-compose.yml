@@ -1,0 +1,65 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: paysense-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-paysense}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-paysense_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-paysense}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-paysense}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  mlflow:
+    image: python:3.11-slim
+    container_name: paysense-mlflow
+    working_dir: /mlflow
+    command: >
+      sh -c "pip install --no-cache-dir mlflow==2.21.3 psycopg2-binary &&
+      mlflow server --host 0.0.0.0 --port 5000
+      --backend-store-uri sqlite:////mlflow/mlflow.db
+      --default-artifact-root /mlflow/mlartifacts"
+    ports:
+      - "5000:5000"
+    volumes:
+      - mlflow_data:/mlflow
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: paysense-api
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PAYSENSE_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-paysense}:${POSTGRES_PASSWORD:-paysense_pass}@postgres:5432/${POSTGRES_DB:-paysense}
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      PAYSENSE_CORS_ORIGINS: http://localhost:3000,http://localhost:5173
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./artifacts:/app/artifacts
+      - ./data:/app/data
+
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile.frontend
+      args:
+        VITE_API_BASE_URL: http://localhost:8000
+    container_name: paysense-frontend
+    depends_on:
+      - api
+    ports:
+      - "3000:80"
+
+volumes:
+  postgres_data:
+  mlflow_data:
